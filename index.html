@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>圣诞快乐 (离线原生版)</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Arial', sans-serif;
+            touch-action: none;
+        }
+
+        /* 欢迎界面 */
+        #welcome-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            transition: opacity 1s;
+        }
+        
+        #card {
+            background: linear-gradient(135deg, rgba(20,20,50,0.8), rgba(0,0,0,0.9));
+            padding: 30px;
+            border-radius: 20px;
+            border: 1px solid #44f;
+            box-shadow: 0 0 30px rgba(0,100,255,0.3);
+            text-align: center;
+        }
+
+        h1 { color: #fff; margin: 0 0 20px; font-weight: 300; letter-spacing: 2px; }
+        
+        input {
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #44f;
+            background: #112;
+            color: #fff;
+            text-align: center;
+            font-size: 16px;
+            display: block;
+            margin: 0 auto 20px;
+            width: 200px;
+        }
+
+        button {
+            padding: 12px 40px;
+            border-radius: 25px;
+            border: none;
+            background: linear-gradient(90deg, #00c6ff, #0072ff);
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        /* 状态显示 */
+        #status {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255,255,255,0.5);
+            font-size: 12px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="welcome-layer">
+        <div id="card">
+            <h1>🎄 专属圣诞礼物 🎄</h1>
+            <input type="text" id="nameInput" placeholder="输入你的名字" maxlength="10">
+            <button onclick="startShow()">打开礼物</button>
+        </div>
+    </div>
+
+    <div id="status">原生粒子引擎就绪</div>
+    <canvas id="canvas"></canvas>
+
+<script>
+    // --- 微型 3D 引擎逻辑 ---
+    
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    let width, height;
+    let particles = [];
+    const PARTICLE_COUNT = 1800; // 粒子数量
+    const FL = 800; // 焦距 (Field of View)
+    
+    // 状态管理
+    let state = 'galaxy'; // galaxy, tree, gift, text
+    let userName = "";
+    let autoPlayInterval;
+    
+    // 鼠标/触摸交互
+    let rotX = 0;
+    let rotY = 0;
+    let targetRotX = 0;
+    let targetRotY = 0;
+    let startX, startY;
+    let isDragging = false;
+
+    // 粒子类
+    class Particle {
+        constructor() {
+            this.x = 0; this.y = 0; this.z = 0; // 当前位置
+            this.tx = 0; this.ty = 0; this.tz = 0; // 目标位置
+            this.color = 'white';
+            this.size = 2;
+            
+            // 初始化随机位置
+            this.setRandomPos();
+        }
+
+        setRandomPos() {
+            this.x = (Math.random() - 0.5) * 2000;
+            this.y = (Math.random() - 0.5) * 2000;
+            this.z = (Math.random() - 0.5) * 2000;
+        }
+
+        update() {
+            // 缓动移动 (Lerp)
+            this.x += (this.tx - this.x) * 0.05;
+            this.y += (this.ty - this.y) * 0.05;
+            this.z += (this.tz - this.z) * 0.05;
+        }
+
+        draw(cx, cy, cosY, sinY, cosX, sinX) {
+            // 1. 绕Y轴旋转
+            let x1 = this.x * cosY - this.z * sinY;
+            let z1 = this.z * cosY + this.x * sinY;
+            
+            // 2. 绕X轴旋转
+            let y1 = this.y * cosX - z1 * sinX;
+            let z2 = z1 * cosX + this.y * sinX;
+
+            // 3. 远小近大 (透视投影)
+            // 加上 Z 轴深度偏移，防止除以0
+            let scale = FL / (FL + z2 + 1000); 
+            if (scale < 0) return; // 在相机后面不画
+
+            let x2d = x1 * scale + cx;
+            let y2d = y1 * scale + cy;
+
+            // 绘制
+            ctx.fillStyle = this.color;
+            ctx.globalAlpha = scale; // 远的透明
+            ctx.beginPath();
+            ctx.arc(x2d, y2d, this.size * scale, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // --- 形状生成器 ---
+
+    function createGalaxy() {
+        particles.forEach(p => {
+            const angle = Math.random() * Math.PI * 2;
+            const dist = Math.random() * 800; // 半径
+            p.tx = Math.cos(angle) * dist;
+            p.ty = (Math.random() - 0.5) * 100; // 扁平
+            p.tz = Math.sin(angle) * dist;
+            // 蓝色系
+            const hue = 200 + Math.random() * 60;
+            p.color = `hsl(${hue}, 80%, 70%)`;
+            p.size = Math.random() * 2 + 1;
+        });
+    }
+
+    function createTree() {
+        particles.forEach((p, i) => {
+            const progress = i / PARTICLE_COUNT; // 0~1
+            const h = 800;
+            const y = progress * h - h/2; // 高度 -400 到 400
+            const r = 300 * (1 - progress); // 半径随高度变小
+            const angle = progress * 30; // 螺旋圈数
+
+            p.tx = Math.cos(angle) * r;
+            p.ty = y;
+            p.tz = Math.sin(angle) * r;
+
+            // 装饰颜色
+            if (Math.random() > 0.95) p.color = '#ffcc00'; // 金色彩灯
+            else if(Math.random() > 0.95) p.color = '#ff3333'; // 红球
+            else p.color = `hsl(${120 + Math.random()*40}, 70%, ${40 + progress*20}%)`; // 绿色渐变
+            p.size = 2.5;
+        });
+    }
+
+    function createGift() {
+        const size = 300;
+        particles.forEach(p => {
+            // 立方体表面随机点
+            const axis = Math.floor(Math.random() * 3);
+            const side = Math.random() > 0.5 ? 1 : -1;
+            let x, y, z;
+            
+            const r1 = (Math.random()-0.5) * size * 2;
+            const r2 = (Math.random()-0.5) * size * 2;
+
+            if(axis === 0) { x = size*side; y = r1; z = r2; }
+            else if(axis === 1) { x = r1; y = size*side; z = r2; }
+            else { x = r1; y = r2; z = size*side; }
+
+            p.tx = x; p.ty = y; p.tz = z;
+            
+            // 十字丝带
+            if(Math.abs(x) < 50 || Math.abs(y) < 50 || Math.abs(z) < 50) {
+                p.color = '#ffd700'; // 金
+            } else {
+                p.color = '#ff3333'; // 红
+            }
+        });
+    }
+
+    function createText(txt) {
+        // 使用离屏 Canvas 获取文字坐标
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d');
+        offCanvas.width = 600;
+        offCanvas.height = 300;
+        
+        offCtx.fillStyle = '#000';
+        offCtx.fillRect(0,0,600,300);
+        offCtx.fillStyle = '#fff';
+        offCtx.font = 'bold 80px Arial';
+        offCtx.textAlign = 'center';
+        offCtx.textBaseline = 'middle';
+        
+        // 自动换行
+        const lines = txt.split('\n');
+        const lineHeight = 90;
+        const startY = 150 - (lines.length-1)*lineHeight/2;
+        lines.forEach((line, i) => {
+            offCtx.fillText(line, 300, startY + i*lineHeight);
+        });
+
+        // 扫描像素
+        const imgData = offCtx.getImageData(0,0,600,300).data;
+        const coords = [];
+        const step = 4; // 采样步长
+        for(let y=0; y<300; y+=step) {
+            for(let x=0; x<600; x+=step) {
+                if(imgData[(y*600+x)*4] > 100) {
+                    // 坐标居中
+                    coords.push({x: (x-300)*3, y: -(y-150)*3});
+                }
+            }
+        }
+
+        // 分配给粒子
+        particles.forEach((p, i) => {
+            if(i < coords.length) {
+                p.tx = coords[i].x;
+                p.ty = coords[i].y;
+                p.tz = 0;
+                p.color = `hsl(${i%360}, 80%, 70%)`; // 彩虹字
+            } else {
+                // 多余的粒子飞散到背景
+                p.tx = (Math.random()-0.5)*2000;
+                p.ty = (Math.random()-0.5)*2000;
+                p.tz = (Math.random()-0.5)*1000;
+                p.color = 'rgba(0,0,0,0)'; // 隐藏
+            }
+        });
+    }
+
+    // --- 主逻辑 ---
+
+    function init() {
+        resize();
+        // 初始化粒子池
+        for(let i=0; i<PARTICLE_COUNT; i++) {
+            particles.push(new Particle());
+        }
+        createGalaxy(); // 初始形态
+        loop();
+        
+        // 绑定交互
+        window.addEventListener('resize', resize);
+        
+        // 触摸滑动控制旋转
+        document.addEventListener('touchstart', e => {
+            isDragging = true;
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+        }, {passive: false});
+        
+        document.addEventListener('touchmove', e => {
+            if(!isDragging) return;
+            e.preventDefault();
+            const dx = e.touches[0].clientX - startX;
+            const dy = e.touches[0].clientY - startY;
+            targetRotY += dx * 0.005;
+            targetRotX += dy * 0.005;
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+        }, {passive: false});
+
+        document.addEventListener('touchend', () => isDragging = false);
+    }
+
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+
+    function startShow() {
+        const input = document.getElementById('nameInput');
+        userName = input.value.trim() || "Friend";
+        
+        document.getElementById('welcome-layer').style.opacity = 0;
+        setTimeout(() => document.getElementById('welcome-layer').style.display = 'none', 1000);
+        
+        // 开始播放流程
+        let scenes = [
+            { type: 'tree', label: '🎄 圣诞树' },
+            { type: 'gift', label: '🎁 礼物' },
+            { type: 'text', label: '✨ 祝福' }
+        ];
+        let sceneIdx = 0;
+
+        // 立即切换第一个
+        switchScene(scenes[0]);
+
+        // 循环播放
+        setInterval(() => {
+            sceneIdx = (sceneIdx + 1) % scenes.length;
+            switchScene(scenes[sceneIdx]);
+        }, 6000);
+    }
+
+    function switchScene(sceneObj) {
+        document.getElementById('status').innerText = sceneObj.label;
+        if(sceneObj.type === 'tree') createTree();
+        else if(sceneObj.type === 'gift') createGift();
+        else if(sceneObj.type === 'text') createText("MERRY\nCHRISTMAS\n" + userName.toUpperCase());
+    }
+
+    function loop() {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)'; // 拖尾效果
+        ctx.fillRect(0, 0, width, height);
+
+        // 自动缓慢旋转
+        if(!isDragging) targetRotY += 0.003;
+        
+        // 缓动旋转角度
+        rotX += (targetRotX - rotX) * 0.1;
+        rotY += (targetRotY - rotY) * 0.1;
+
+        const cx = width / 2;
+        const cy = height / 2;
+        const cosY = Math.cos(rotY);
+        const sinY = Math.sin(rotY);
+        const cosX = Math.cos(rotX);
+        const sinX = Math.sin(rotX);
+
+        particles.forEach(p => {
+            p.update();
+            p.draw(cx, cy, cosY, sinY, cosX, sinX);
+        });
+
+        // 绘制随机流星
+        if(Math.random() > 0.95) {
+            ctx.strokeStyle = 'white';
+            ctx.beginPath();
+            const sx = Math.random() * width;
+            const sy = Math.random() * height * 0.5;
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx - 50, sy + 50);
+            ctx.stroke();
+        }
+
+        requestAnimationFrame(loop);
+    }
+
+    // 启动
+    init();
+
+</script>
+</body>
+</html>
